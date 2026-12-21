@@ -1,0 +1,18 @@
+:root{color-scheme:light;--ink:#242821;--gold:#a17b28}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;color:var(--ink);background:radial-gradient(ellipse at 70% 20%,#fffef9,#dce5e4);font-family:Baskerville,"Baskerville Old Face",Georgia,"Times New Roman","Yu Mincho",serif;min-height:100dvh;font-size:16px;line-height:1.8}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:5px}
+a:focus-visible{outline:2px solid var(--gold);outline-offset:5px}
+header{padding:18px 28px;display:flex;align-items:center;gap:28px;font-size:16px;flex-wrap:wrap}
+header a{text-decoration:none}
+.brand{font:600 24px Arial,sans-serif;letter-spacing:-1px}
+header nav{margin-left:auto;display:flex;gap:24px}
+main{max-width:780px;margin:45px auto 80px;padding:0 28px}
+h1{font-size:clamp(42px,7vw,72px);font-weight:400;letter-spacing:-.04em;line-height:1.1;margin:0 0 24px}
+h2{font-size:28px;font-weight:400;margin:0 0 12px}
+p{margin:0 0 18px}
+.credit{margin-bottom:42px}
+section{margin-top:40px;scroll-margin-top:24px}
+.contact-links{display:flex;flex-wrap:wrap;gap:14px 28px}
+@media(max-width:600px){header{padding:16px 20px;gap:12px 20px}header nav{width:100%;margin-left:0}main{margin-top:30px;padding:0 20px}.contact-links{flex-direction:column;align-items:flex-start}}

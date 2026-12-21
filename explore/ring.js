@@ -1,5 +1,8 @@
 const $=s=>document.querySelector(s), canvas=$('#space'), status=$('#vr-status');
-const gl=canvas.getContext('webgl',{alpha:false,antialias:true,xrCompatible:true});
+const glOptions={alpha:false,antialias:true,xrCompatible:true};
+const gl=canvas.getContext('webgl2',glOptions)||canvas.getContext('webgl',glOptions);
+const gl2=typeof WebGL2RenderingContext!=='undefined'&&gl instanceof WebGL2RenderingContext;
+const aniso=gl&&(gl.getExtension('EXT_texture_filter_anisotropic')||gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic'));
 const radius=5.3,step=16.3;
 function layout(n=8){
  if(n<=1)return [[0,0]];
@@ -20,7 +23,7 @@ function roomAt(x,z){
  return i;
 }
 function walkable(x,z){return Math.hypot(x,z)<65;}
-let all=[],shown=[],current=-1,items=[],pickItem=null,session=null,space=null,layer=null;
+let all=[],shown=[],current=-1,items=[],groups=[],pickItem=null,session=null,space=null,layer=null;
 let yaw=0,pitch=0,px=0,pz=0,drag=null,previous=0;
 const pressed=new Set();
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -40,6 +43,7 @@ function loadWorks(){
   all.sort((a,b)=>(ordered.includes(a.id)?ordered.indexOf(a.id):99)-(ordered.includes(b.id)?ordered.indexOf(b.id):99));
   rooms=Math.ceil(all.length/PAIR);centers=layout(rooms);
   lightGroups=centers.map((_,group)=>Array.from({length:Math.min(PAIR,all.length-group*PAIR)},(_,j)=>({group,a:artAngle(j),y:2.72,r:R,width:2.5,height:1.86,img:beam})));
+  groups=centers.map((_,g)=>all.slice(g*PAIR,(g+1)*PAIR).map((w,j)=>({w,group:g,i:j,a:artAngle(j),y:1.65,r:R,width:1.6,height:1.1,tex:null,level:0})));
   build(0);
  }).catch(e=>status.textContent=e.message);
 }
@@ -48,20 +52,27 @@ const quad=new Float32Array([-.5,-.5,0,0,0,.5,-.5,0,1,0,-.5,.5,0,0,1,.5,.5,0,1,1
 function shader(type,source){const q=gl.createShader(type);gl.shaderSource(q,source);gl.compileShader(q);if(!gl.getShaderParameter(q,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(q));return q;}
 if(gl)try{
  P=gl.createProgram();
- gl.attachShader(P,shader(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec2 uv;varying vec2 v;uniform mat4 camera;uniform vec3 center,right;uniform vec2 dimensions;uniform float world;void main(){vec3 card=center+right*p.x*dimensions.x+vec3(0.,p.y*dimensions.y,0.);v=uv;gl_Position=camera*vec4(mix(card,p,world),1.);}`));
- gl.attachShader(P,shader(gl.FRAGMENT_SHADER,`precision mediump float;varying vec2 v;uniform sampler2D tex;uniform vec4 color;void main(){gl_FragColor=texture2D(tex,v)*color;}`));
+ gl.attachShader(P,shader(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec2 uv;varying vec2 v;uniform mat4 camera;uniform vec3 center,right,up;uniform vec2 dimensions;uniform float world;void main(){vec3 card=center+right*p.x*dimensions.x+up*p.y*dimensions.y;v=uv;gl_Position=camera*vec4(mix(card,p,world),1.);}`));
+ gl.attachShader(P,shader(gl.FRAGMENT_SHADER,`precision mediump float;varying vec2 v;uniform sampler2D tex;uniform vec4 color;uniform float lit;void main(){vec4 c=texture2D(tex,v)*color;
+ // Downlight from above: a gentle falloff toward the lower edge and a soft white wash at the top edge.
+ float s=mix(1.,.9+.1*smoothstep(0.,1.,v.y)+.07*smoothstep(.82,1.,v.y)*(1.-abs(v.x*2.-1.)),lit);gl_FragColor=vec4(c.rgb*s,c.a);}`));
  gl.linkProgram(P);if(!gl.getProgramParameter(P,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(P));
- L=Object.fromEntries(['camera','center','right','dimensions','world','tex','color'].map(k=>[k,gl.getUniformLocation(P,k)]));
+ L=Object.fromEntries(['camera','center','right','up','dimensions','world','tex','color','lit'].map(k=>[k,gl.getUniformLocation(P,k)]));
  L.p=gl.getAttribLocation(P,'p');L.uv=gl.getAttribLocation(P,'uv');
  buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,quad,gl.STATIC_DRAW);
  gl.enable(gl.DEPTH_TEST);gl.clearColor(.0235,.0235,.0235,1);
  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
  shaderGood=true;
 }catch(e){console.error(e);}
+const pot=n=>(n&(n-1))===0;
 function texture(image){
  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
- gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+ // Mipmaps keep distant works clean instead of shimmering.
+ const mip=gl2||(pot(image.width)&&pot(image.height));
+ if(mip)gl.generateMipmap(gl.TEXTURE_2D);
+ if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mip?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
  return t;
@@ -79,48 +90,83 @@ function makeBeam(){
  ctx.putImageData(b,0,0);return c;
 }
 const beam=makeBeam(),beamTexture=shaderGood?texture(beam):null;
+// Soft white pool of light on the floor beneath each downlight (generated; no colour added).
+function makePool(){
+ const c=document.createElement('canvas');c.width=c.height=128;
+ const ctx=c.getContext('2d'),b=ctx.createImageData(128,128);
+ for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+  const u=(x-63.5)/64,v=(y-63.5)/64,d=Math.hypot(u,v),i=(y*128+x)*4;
+  b.data[i]=b.data[i+1]=b.data[i+2]=220;b.data[i+3]=Math.round(46*Math.exp(-3.2*d*d)*clamp(1-d,0,1));
+ }
+ ctx.putImageData(b,0,0);return c;
+}
+const pool=makePool(),poolTexture=shaderGood?texture(pool):null;
 const visibleRange=group=>Math.hypot(px-centers[group][0],pz-centers[group][1]);
 const fade=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
-const artworkOpacity=()=>current<0?0:1-fade(5.75,RADIAL_REVEAL,visibleRange(current));
+// Full strength inside a circle; other circles stay visible from afar so the visitor can see where to walk.
+const groupOpacity=g=>{const d=visibleRange(g);return Math.max(1-fade(5.9,9.5,d),.64-.3*fade(12,44,d));};
+const artworkOpacity=()=>current<0?0:groupOpacity(current);
 function guideLights(){
  return lightGroups.flatMap((group,i)=>{
-  const dist=visibleRange(i);
-  const a=.25*(1-fade(15.5,23.5,dist))+.75*(1-fade(5.75,9,dist));
+  const a=.9*groupOpacity(i);
   return a>.01?group.map(o=>({...o,opacity:a})):[];
  });
 }
+function floorPools(){
+ return lightGroups.flatMap((group,i)=>{
+  const a=groupOpacity(i);
+  return group.map(o=>({group:i,a:o.a,y:.004,r:R-.7,width:2.3,height:1.7,img:pool,floor:true,opacity:a}));
+ });
+}
 function tangentFor(o){
+ if(o.floor)return tangent(o.a);
  const [x,,z]=placeIn(o.group??current,o.a,o.y,o.r);
  const forward=out(o.a),side=(px-x)*forward[0]+(pz-z)*forward[2]>0?-1:1;
  return tangent(o.a).map(a=>a*side);
 }
+const upFor=o=>o.floor?out(o.a):[0,1,0];
+const LOW=512,HIGH=1536;
+function scaled(im,max){
+ const w=im.naturalWidth||im.width,h=im.naturalHeight||im.height;
+ if(Math.max(w,h)<=max)return im;
+ const c=document.createElement('canvas'),s=max/Math.max(w,h);
+ c.width=Math.round(w*s);c.height=Math.round(h*s);
+ const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(im,0,0,c.width,c.height);return c;
+}
+// Current circle at full resolution; every other circle as a light preview texture.
+function want(o,level){
+ if(o.level>=level||o.loading>=level)return;
+ o.loading=level;
+ const im=new Image();
+ im.onload=()=>{
+  if(o.loading!==level)return;
+  const ar=im.naturalWidth/im.naturalHeight,maxWidth=2.4,maxHeight=1.72;
+  o.width=Math.min(maxWidth,maxHeight*ar);o.height=o.width/ar;
+  const source=scaled(im,level===2?HIGH:LOW);
+  if(shaderGood){const old=o.tex;o.tex=texture(source);if(old)gl.deleteTexture(old);}
+  o.img=source;o.level=level;o.loading=0;
+  if(o.group===current)canvas.dataset.loaded=items.filter(o=>o.level===2).length;
+ };
+ im.onerror=()=>{if(o.loading===level)o.loading=0;};
+ im.src=url(o.w);
+}
 function build(i){
  if(i===current)return;
- current=i;
- for(const o of items){o.dead=true;if(o.tex)gl.deleteTexture(o.tex);}
- items=[];pickItem=null;$('#work-link').hidden=true;delete canvas.dataset.selected;
- shown=all.slice(i*PAIR,(i+1)*PAIR);
+ const before=current;current=i;
+ pickItem=null;$('#work-link').hidden=true;delete canvas.dataset.selected;
+ if(before>=0)for(const o of groups[before]){
+  // Step the circle just left back down to a preview texture to keep memory low.
+  if(o.level===2&&o.img){const s=scaled(o.img,LOW);if(shaderGood&&s!==o.img){gl.deleteTexture(o.tex);o.tex=texture(s);}o.img=s;o.level=1;}
+  if(o.loading===2)o.loading=0;
+ }
+ items=groups[i];shown=items.map(o=>o.w);
  canvas.dataset.room=i+1;
  canvas.dataset.artworks=shown.length;
  $('#room-label').textContent=(i+1)+'番目の円、'+shown.length+'作品';
- shown.forEach((w,j)=>{
-  // Twelve equally spaced works, all at the same elevation.
-  const a=artAngle(j), y=1.65;
-  const o={w,i:j,a,y,r:R,width:1.48,height:1,tex:null};items.push(o);
-  const im=new Image();
-  im.onload=()=>{
-    if(o.dead)return;
-    const ar=im.naturalWidth/im.naturalHeight,maxWidth=2.10,maxHeight=1.57;
-    o.width=Math.min(maxWidth,maxHeight*ar);o.height=o.width/ar;
-    let source=im;
-    if(Math.max(im.naturalWidth,im.naturalHeight)>1536){source=document.createElement('canvas');const s=1536/Math.max(im.naturalWidth,im.naturalHeight);
-     source.width=Math.round(im.naturalWidth*s);source.height=Math.round(im.naturalHeight*s);source.getContext('2d').drawImage(im,0,0,source.width,source.height);}
-    o.img=source;if(shaderGood)o.tex=texture(source);
-    canvas.dataset.loaded=items.filter(o=>o.img).length;
-  };
-  im.src=url(w);
- });
- canvas.dataset.loaded=0;mark();
+ canvas.dataset.loaded=items.filter(o=>o.level===2).length;
+ items.forEach(o=>want(o,2));
+ groups.forEach((g,j)=>{if(j!==i)g.forEach(o=>want(o,1));});
+ mark();
 }
 function mark(){
  canvas.dataset.position=px.toFixed(2)+','+pz.toFixed(2);
@@ -145,29 +191,32 @@ function basis(){
  const r=tangent(yaw),u=[-Math.sin(yaw)*Math.sin(pitch),Math.cos(pitch),Math.cos(yaw)*Math.sin(pitch)];
  return {f,r,u};
 }
-const lens=ar=>Math.max(Math.tan(33*rad),Math.tan(28*rad)/ar);
+// Wider horizontal view on portrait phones so more of the circle fits on screen.
+const lens=ar=>Math.max(Math.tan(33*rad),Math.tan(34*rad)/ar);
 function view(){
  const {f,r,u}=basis(),p=[px,eye,pz],ar=canvas.width/canvas.height,k=1/lens(ar);
  const m=new Float32Array([r[0],u[0],-f[0],0,r[1],u[1],-f[1],0,r[2],u[2],-f[2],0,-dot(r,p),-dot(u,p),dot(f,p),1]);
- return matMul(new Float32Array([k/ar,0,0,0,0,k,0,0,0,0,-1.005,-1,0,0,-.10,0]),m);
+ return matMul(new Float32Array([k/ar,0,0,0,0,k,0,0,0,0,-1.00083,-1,0,0,-.10004,0]),m);
 }
 function bind(b){
  gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(L.p);gl.enableVertexAttribArray(L.uv);
  gl.vertexAttribPointer(L.p,3,gl.FLOAT,false,20,0);gl.vertexAttribPointer(L.uv,2,gl.FLOAT,false,20,12);
 }
 function card(o,tex=o.tex,opacity=1){
- gl.uniform3fv(L.center,placeIn(o.group??current,o.a,o.y,o.r));gl.uniform3fv(L.right,tangentFor(o));
+ gl.uniform3fv(L.center,placeIn(o.group??current,o.a,o.y,o.r));gl.uniform3fv(L.right,tangentFor(o));gl.uniform3fv(L.up,upFor(o));
  gl.uniform2f(L.dimensions,o.width,o.height);gl.uniform4f(L.color,1,1,1,opacity);
  gl.bindTexture(gl.TEXTURE_2D,tex);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
 }
 function draw(matrix){
  gl.useProgram(P);gl.uniformMatrix4fv(L.camera,false,matrix);gl.uniform1i(L.tex,0);gl.activeTexture(gl.TEXTURE0);
- bind(buffer);gl.uniform1f(L.world,0);
+ bind(buffer);gl.uniform1f(L.world,0);gl.uniform1f(L.lit,0);
  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+ for(const o of floorPools())card(o,poolTexture,o.opacity);
  for(const o of guideLights())card(o,beamTexture,o.opacity);
- gl.depthMask(true);
- const opacity=artworkOpacity();
- if(opacity>0)for(const o of items)if(o.tex)card(o,o.tex,opacity);
+ gl.depthMask(true);gl.uniform1f(L.lit,1);
+ // Far circles first so the translucent previews layer correctly behind nearer works.
+ const order=groups.map((g,j)=>[j,visibleRange(j)]).sort((a,b)=>b[1]-a[1]);
+ for(const [j] of order){const a=groupOpacity(j);if(a>.01)for(const o of groups[j])if(o.tex)card(o,o.tex,a);}
  gl.disable(gl.BLEND);
 }
 function walk(dt){
@@ -254,7 +303,7 @@ async function enter(){
   xr.addEventListener('end',()=>{session=null;layer=null;space=null;previous=0;pressed.clear();status.textContent='VR展示を終了しました。';},{once:true});
   try{
    await gl.makeXRCompatible();
-   layer=new XRWebGLLayer(xr,gl);xr.updateRenderState({baseLayer:layer,depthNear:.06,depthFar:78});
+   layer=new XRWebGLLayer(xr,gl);xr.updateRenderState({baseLayer:layer,depthNear:.06,depthFar:120});
    try{space=await xr.requestReferenceSpace('local-floor');}catch{space=(await xr.requestReferenceSpace('local')).getOffsetReferenceSpace(new XRRigidTransform({x:0,y:-eye,z:0}));}
    xrOrigin=space;xrTime=0;xrFrame.hx=NaN;
    xr.addEventListener('select',e=>{const pose=e.frame.getPose(e.inputSource.targetRaySpace,space);if(!pose)return;const m=pose.transform.matrix;hit([m[12],m[13],m[14]],[-m[8],-m[9],-m[10]]);});
@@ -279,15 +328,15 @@ function startCanvasGallery(){
    };
    g.fillStyle='#060606';g.fillRect(0,0,w,h);
    function show(o){
-    const c=placeIn(o.group??current,o.a,o.y,o.r),u=tangentFor(o);
-    const place=(x,y)=>project([c[0]+u[0]*(x-.5)*o.width,c[1]+(.5-y)*o.height,c[2]+u[2]*(x-.5)*o.width]);
+    const c=placeIn(o.group??current,o.a,o.y,o.r),u=tangentFor(o),v=upFor(o);
+    const place=(x,y)=>project([0,1,2].map(k=>c[k]+u[k]*(x-.5)*o.width+v[k]*(.5-y)*o.height));
     const tl=place(0,0),tr=place(1,0),bl=place(0,1),br=place(1,1);
     if(!tl||!tr||!bl||!br)return;
     if(Math.max(tl[0],tr[0],bl[0],br[0])<0||Math.min(tl[0],tr[0],bl[0],br[0])>w)return;
     if(!o.img)return;
     const im=o.img,iw=im.width,ih=im.height;
     // Transparent light uses one soft affine pass: repeated triangle joins would brighten seams.
-    if(im===beam){
+    if(im===beam||im===pool){
      g.save();g.globalAlpha=o.opacity;g.setTransform((tr[0]-tl[0])/iw,(tr[1]-tl[1])/iw,(bl[0]-tl[0])/ih,(bl[1]-tl[1])/ih,tl[0],tl[1]);g.drawImage(im,0,0);g.restore();
      return;
     }
@@ -308,10 +357,10 @@ function startCanvasGallery(){
      if(A&&B&&C&&D){triangle(A,B,C,[iw*x0,ih*y0],[iw*x1,ih*y0],[iw*x0,ih*y1]);triangle(D,C,B,[iw*x1,ih*y1],[iw*x0,ih*y1],[iw*x1,ih*y0]);}
     }
    }
+   for(const o of floorPools())show(o);
    for(const o of guideLights())show(o);
-   const cards=items.map(o=>[o,project(at(o.a,o.y,o.r))]).filter(z=>z[1]).sort((a,b)=>b[1][2]-a[1][2]);
-   const opacity=artworkOpacity();
-   if(opacity>0){g.save();g.globalAlpha=opacity;for(const [o] of cards)show(o);g.restore();}
+   const cards=groups.flatMap(gr=>gr.map(o=>[o,project(placeIn(o.group,o.a,o.y,o.r))])).filter(z=>z[1]).sort((a,b)=>b[1][2]-a[1][2]);
+   for(const [o] of cards){const a=groupOpacity(o.group);if(a>.01){g.save();g.globalAlpha=a;show(o);g.restore();}}
 
   }
   requestAnimationFrame(frame);

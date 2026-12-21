@@ -35,4 +35,3 @@ body:before{content:"";position:fixed;inset:-8%;pointer-events:none;z-index:0;ba
 .creature[data-frame-study]{padding:0}
 .social .sns{display:inline-flex;align-items:center;line-height:0;padding:8px;margin:-8px}.social .sns svg{width:1.25em;height:1.25em;display:block}.social .sns:hover{color:var(--gold)}
 .brand,.social a,#close,#close-guide,.image-rights-link a{transition:color .2s}.brand:hover,.social a:hover,#close:hover,#close-guide:hover,.image-rights-link a:hover{color:var(--gold)}
-.intro p{position:fixed;left:28px;bottom:16px;z-index:35}@media(max-width:650px){.intro p{left:12px;bottom:12px}}

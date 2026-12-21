@@ -33,3 +33,4 @@ body:before{content:"";position:fixed;inset:-8%;pointer-events:none;z-index:0;ba
 .intro h1>.word{font-size:.735em;font-weight:400;letter-spacing:-.035em}
 
 .creature[data-frame-study]{padding:0}
+.social .sns{display:inline-flex;align-items:center;line-height:0;padding:8px;margin:-8px}.social .sns svg{width:1.25em;height:1.25em;display:block}.social .sns:hover{color:var(--gold)}
